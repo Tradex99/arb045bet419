@@ -1,40 +1,41 @@
+
 name: ARB
 
 on:
-repository_dispatch:
-types: [run-arb]
-workflow_dispatch:
+  repository_dispatch:
+    types: [run-arb]
+  workflow_dispatch:
 
 concurrency:
-group: arb-monitor
-cancel-in-progress: true
+  group: arb-monitor
+  cancel-in-progress: true
 
 jobs:
-run-monitor:
-runs-on: ubuntu-latest
-timeout-minutes: 358
+  run-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Set up Python
-    uses: actions/setup-python@v5
-    with:
-      python-version: "3.11"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-  - name: Install dependencies
-    run: |
-      pip install -r requirements.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
 
-  - name: Run main.py
-    env:
-      PYTHONUNBUFFERED: "1"
-      PYTHONIOENCODING: "utf-8"
-    run: |
-      timeout 355m python3 -u engine/fixture.py || true
-      
-  - name: Trigger the next run
+      - name: Run main.py
+        env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: |
+          timeout 355m python3 -u engine/fixture.py
+
+      - name: Trigger the next run
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
