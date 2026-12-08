@@ -1,2 +1,3 @@
-requests
-supabase
+httpx>=0.27
+h2>=4.1
+supabase>=2.0
