@@ -12,10 +12,12 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Optional
 
+import sys
+
 try:
-    from engine.worker import monitor_fixture
+    from engine.worker import monitor_fixture, record_status, stop_reason
 except ImportError:
-    from worker import monitor_fixture
+    from worker import monitor_fixture, record_status, stop_reason
 
 
 BETKING_URL = (
@@ -33,6 +35,7 @@ BET9JA_ROW_ID = 2
 HTTP_TIMEOUT_S = 30
 MAX_MATCH_TIME = 85
 FIXTURE_SCAN_INTERVAL_S = 30
+EXIT_CODE_ON_BLOCK = 0       # process exit code after the 403 limit is hit
 
 MATCH_THRESHOLD = 0.74
 TOKEN_SIM_MIN = 0.78
@@ -133,6 +136,7 @@ async def fetch_betking(cookie: str = "") -> dict:
         headers["Cookie"] = cookie
     async with _client() as c:
         r = await c.get(BETKING_URL, headers=headers)
+        record_status("betking", r.status_code)
         r.raise_for_status()
         return r.json()
 
@@ -143,6 +147,7 @@ async def fetch_bet9ja(cookie: str = "") -> dict:
         headers["Cookie"] = cookie
     async with _client() as c:
         r = await c.get(BET9JA_URL, headers=headers)
+        record_status("bet9ja", r.status_code)
         r.raise_for_status()
         return r.json()
 
@@ -737,7 +742,19 @@ def match_payloads(bk_data: dict, b9_data: dict) -> dict:
     }
 
 
-async def run() -> None:
+async def _shutdown(workers: dict) -> None:
+    """Cancel every worker (each prints its open-arb summary) and wait."""
+    print(f"[fixture] {stop_reason()} - shutting down")
+    pending = [t for t in workers.values() if not t.done()]
+    for t in pending:
+        t.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    print("[fixture] stopped cleanly")
+
+
+async def run() -> bool:
+    """Returns True if it stopped because of the 403 limit."""
     bk_cookie = _load_cookie(BETKING_ROW_ID)
     b9_cookie = _load_cookie(BET9JA_ROW_ID)
 
@@ -748,12 +765,17 @@ async def run() -> None:
     print("[fixture] starting monitor loop (30s interval) ...")
 
     while True:
+        if stop_reason():
+            await _shutdown(workers)
+            return True
         try:
             try:
                 bk_data = await fetch_betking(bk_cookie)
                 b9_data = await fetch_bet9ja(b9_cookie)
             except Exception as e:
                 print(f"[fixture] fetch error: {e}")
+                if stop_reason():
+                    continue          # loop top shuts everything down
                 await asyncio.sleep(FIXTURE_SCAN_INTERVAL_S)
                 continue
 
@@ -815,9 +837,12 @@ def _cli() -> None:
         print_matches(result["matches"])
     else:
         try:
-            asyncio.run(run())
+            blocked = asyncio.run(run())
         except KeyboardInterrupt:
             print("\n[fixture] stopped by user")
+            return
+        if blocked:
+            sys.exit(EXIT_CODE_ON_BLOCK)
 
 
 if __name__ == "__main__":
